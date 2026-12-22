@@ -34,6 +34,7 @@
 4. Nothing is written to the TMS until the customer confirms.
 
 ## Stack
+- Development runs in Docker Compose; no local Elixir or PostgreSQL.
 - Elixir and Phoenix (LiveView): preferred, being adopted.
 - Database: PostgreSQL recommended, pending approval.
 
