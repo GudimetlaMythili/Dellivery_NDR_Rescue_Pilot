@@ -1,0 +1,19 @@
+.aider*
+
+# Secrets and customer data
+.env
+.env.*
+!.env.example
+*.jsonl
+*.db
+/data/
+
+# Elixir / Phoenix
+/_build/
+/deps/
+/cover/
+/doc/
+erl_crash.dump
+*.ez
+/priv/static/assets/
+/assets/node_modules/
