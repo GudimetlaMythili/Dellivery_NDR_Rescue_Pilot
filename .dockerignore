@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+_build
+deps
+cover
+doc
+tmp
+priv/static/assets
+priv/static/cache_manifest.json
+assets/node_modules
+data
+*.jsonl
+*.db
