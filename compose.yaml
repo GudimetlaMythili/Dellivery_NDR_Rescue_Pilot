@@ -18,7 +18,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Source is bind-mounted; deps/ and _build/ stay in named volumes seeded
+    # from the image. Editing files under lib/, config/ or assets/ takes effect
+    # through the Phoenix code reloader and asset watchers, no rebuild needed.
+    volumes:
+      - .:/app
+      - deps:/app/deps
+      - mix_build:/app/_build
     environment:
+      MIX_ENV: ${MIX_ENV:-dev}
       DB_HOST: db
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -29,7 +37,11 @@ services:
     command: >
       sh -c "mix ecto.create --quiet &&
              mix ecto.migrate &&
+             mix assets.setup &&
+             mix assets.build &&
              mix phx.server"
 
 volumes:
   pgdata:
+  deps:
+  mix_build:
