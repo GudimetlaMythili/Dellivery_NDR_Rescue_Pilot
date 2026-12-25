@@ -46,6 +46,21 @@ defmodule NdrRescue.Conversations.Parser do
   def promise_request?(_), do: false
 
   @doc """
+  True when a turn reads as an off-topic or informational question rather than
+  a proposal; the engine answers such turns with a redirect, never a guessed
+  slot or address.
+  """
+  @spec question?(String.t() | nil) :: boolean()
+  def question?(nil), do: false
+
+  def question?(text) when is_binary(text) do
+    Regex.match?(
+      ~r/\?|\b(?:what|why|when|who|where|how|kya|kyu|kab|kaun|kahan)\b|(?:क्या|क्यों|कब|कौन|कहाँ|என்ன|ஏன்|எப்போது|யார்|எங்கே)/iu,
+      text
+    )
+  end
+
+  @doc """
   Parses a slot proposal into `%{day_offset: integer, slot: atom}`.
 
   Returns `{:error, :missing_date}`, `{:error, :missing_slot}`,

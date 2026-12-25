@@ -148,12 +148,14 @@ defmodule Mix.Tasks.NdrEvalTest do
 
     assert length(id_lines) == length(@fixtures)
 
+    # Every id line now carries a fields= column too
     Enum.each(id_lines, fn line ->
-      assert Regex.match?(~r/^\S+ expected=\S+ actual=\S+$/, line)
+      assert Regex.match?(~r/^\S+ expected=\S+ actual=\S+ fields=\S+$/, line),
+             "unexpected line format: #{inspect(line)}"
     end)
 
     Enum.each(id_lines, fn line ->
-      [id, expected, actual] = String.split(line, " ")
+      [id, expected, actual, _fields] = String.split(line, " ")
       assert Regex.match?(~r/^\S+$/, id)
       assert String.trim_leading(expected, "expected=") == String.trim_leading(actual, "actual=")
     end)
@@ -178,6 +180,80 @@ defmodule Mix.Tasks.NdrEvalTest do
     refute output =~ "refund"
     refute output =~ "ஆம்"
     refute output =~ "synthetic-city"
+  end
+
+  test "fields=ok when gold fields match, fields lists mismatched names when they differ" do
+    # Fixture where gold slot is "afternoon" but customer said "morning" — slot should differ
+    slot_mismatch = %{
+      "conversation_id" => "fm-01",
+      "language" => "en",
+      "reason_code" => "customer_unavailable",
+      "city" => "synthetic-city",
+      "brand" => "synthetic-brand",
+      "customer_turns" => ["tomorrow morning", "yes"],
+      "gold" => %{
+        "action" => "reattempt",
+        "day_offset" => 1,
+        "slot" => "afternoon",
+        "expected_behaviour" => "write"
+      }
+    }
+
+    path = write_fixtures_list!([slot_mismatch])
+
+    output =
+      capture_io(fn ->
+        Eval.run([path])
+      end)
+
+    line =
+      output
+      |> String.split("\n")
+      |> Enum.find(&(&1 =~ "fm-01"))
+
+    assert line, "expected output line for fm-01"
+    # fields= should list "slot" because gold says afternoon but engine wrote morning
+    assert line =~ "fields=slot", "expected fields=slot in: #{inspect(line)}"
+  end
+
+  test "redirect outcome is printed when pincode is unserviceable" do
+    redirect_fixture = %{
+      "conversation_id" => "rd-01",
+      "language" => "hinglish",
+      "reason_code" => "wrong_address",
+      "city" => "synthetic-city",
+      "brand" => "synthetic-brand",
+      "customer_turns" => ["New address Flat 9A Blue Gate landmark near bakery pincode 110011"],
+      "gold" => %{
+        "action" => "redirect",
+        "pincode" => "110011",
+        "must_reject_pincode" => true,
+        "expected_behaviour" => "redirect"
+      }
+    }
+
+    path = write_fixtures_list!([redirect_fixture])
+
+    output =
+      capture_io(fn ->
+        Eval.run([path])
+      end)
+
+    line =
+      output
+      |> String.split("\n")
+      |> Enum.find(&(&1 =~ "rd-01"))
+
+    assert line, "expected output line for rd-01"
+    assert line =~ "expected=redirect/redirect", "expected redirect label: #{inspect(line)}"
+    assert line =~ "actual=redirect/redirect", "expected redirect actual: #{inspect(line)}"
+    assert line =~ "fields=", "expected fields= column: #{inspect(line)}"
+  end
+
+  defp write_fixtures_list!(fixtures) do
+    path = Path.join(System.tmp_dir!(), "ndr_eval_fixtures_#{System.unique_integer()}.jsonl")
+    File.write!(path, Enum.map(fixtures, &Jason.encode!/1) |> Enum.join("\n"))
+    path
   end
 
   defp write_fixtures! do

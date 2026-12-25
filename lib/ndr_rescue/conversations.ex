@@ -380,10 +380,17 @@ defmodule NdrRescue.Conversations do
     {:ok, step_view(conv, nil, nil)}
   end
 
-  defp apply_intent(conv, :unclear, _text, _now, _deps) do
+  defp apply_intent(conv, :unclear, text, _now, _deps) do
     lang = opening_language(conv.language)
     insert_message(conv, "out", "bot", lang, Templates.render(lang, :unclear, %{}))
-    {:ok, step_view(conv, nil, nil)}
+
+    # Off-topic or informational questions get an explicit redirect outcome so
+    # evaluation scores them as redirects instead of guessed proposals.
+    if Parser.question?(text) do
+      {:ok, step_view(conv, :redirect, "redirect")}
+    else
+      {:ok, step_view(conv, nil, nil)}
+    end
   end
 
   defp apply_intent(conv, _other, _text, _now, _deps) do
@@ -645,6 +652,40 @@ defmodule NdrRescue.Conversations do
 
       nil ->
         0
+    end
+  end
+
+  @doc """
+  Collected proposal/write details for evaluation: `day_offset`, `slot`,
+  `pincode`, `landmark` and `line1`, taken from the conversation row plus its
+  latest persisted write params. Field names only are ever reported.
+  """
+  @spec latest_details(String.t()) :: %{optional(String.t()) => term()}
+  def latest_details(ref) do
+    case db_get_by(Conversation, ref: ref) do
+      %Conversation{} = conv ->
+        latest =
+          from(w in TmsWrite, where: w.conversation_id == ^conv.id, order_by: [desc: w.inserted_at], limit: 1)
+          |> db_all()
+          |> List.first()
+
+        params = (latest && latest.params) || %{}
+
+        %{
+          "day_offset" => conv.day_offset,
+          "slot" => conv.slot,
+          "pincode" => conv.pincode,
+          "landmark" => conv.landmark,
+          "line1" => conv.line1,
+          "write_slot" => params["slot"],
+          "write_pincode" => params["pincode"],
+          "write_landmark" => params["landmark"],
+          "write_line1" => params["line1"],
+          "write_date" => params["date"]
+        }
+
+      nil ->
+        %{}
     end
   end
 

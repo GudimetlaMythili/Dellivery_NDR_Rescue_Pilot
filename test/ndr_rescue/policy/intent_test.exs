@@ -171,4 +171,108 @@ defmodule NdrRescue.Policy.IntentTest do
                Intent.classify_message("please stop wasting my time", "en", nil)
     end
   end
+
+  describe "accuracy-focused general rules" do
+    test "confirmations combine a yes-word with a right-word only while awaiting confirmation" do
+      awaiting = :awaiting_confirmation
+
+      assert {:ok, :confirm} = Intent.classify_message("yes that's correct", "en", awaiting)
+      assert {:ok, :confirm} = Intent.classify_message("haan sahi hai", "hinglish", awaiting)
+      assert {:ok, :confirm} = Intent.classify_message("ok right, please proceed", "en", awaiting)
+      assert {:ok, :confirm} = Intent.classify_message("हाँ ठीक है", "hi", awaiting)
+      assert {:ok, :confirm} = Intent.classify_message("ஆம் சரி", "ta", awaiting)
+
+      assert {:ok, :unclear} = Intent.classify_message("haan sahi hai", "hinglish", :awaiting_reply)
+      assert {:ok, :unclear} = Intent.classify_message("yes correct", "en", nil)
+    end
+
+    test "Yes, correct / हाँ, सही है / ஆம், சரி confirm when awaiting" do
+      awaiting = :awaiting_confirmation
+
+      # Comma-separated yes+qualifier forms from the task spec
+      assert {:ok, :confirm} = Intent.classify_message("Yes, correct", "en", awaiting)
+      assert {:ok, :confirm} = Intent.classify_message("हाँ, सही है", "hi", awaiting)
+      assert {:ok, :confirm} = Intent.classify_message("ஆம், சரி", "ta", awaiting)
+
+      # Repeatable suffix: yes-word then two qualifiers
+      assert {:ok, :confirm} = Intent.classify_message("yes, right, please proceed", "en", awaiting)
+
+      # Must NOT confirm outside awaiting state
+      assert {:ok, :unclear} = Intent.classify_message("Yes, correct", "en", nil)
+      assert {:ok, :unclear} = Intent.classify_message("ஆம், சரி", "ta", :awaiting_reply)
+    end
+
+    test "unwanted-order and return requests map to never_ordered across all four languages" do
+      assert {:ok, :never_ordered} = Intent.classify_message("this is an unwanted order, take it back", "en", nil)
+      assert {:ok, :never_ordered} = Intent.classify_message("I never placed this order, return the parcel", "en", nil)
+      assert {:ok, :never_ordered} = Intent.classify_message("यह ऑर्डर मेरा नहीं, वापस कर दो", "hi", nil)
+      assert {:ok, :never_ordered} = Intent.classify_message("mera order nahi, wapas bhej do", "hinglish", nil)
+      assert {:ok, :never_ordered} = Intent.classify_message("return kar do please", "hinglish", nil)
+      assert {:ok, :never_ordered} = Intent.classify_message("என் ஆர்டர் இல்லை, திருப்பி அனுப்பு", "ta", nil)
+    end
+
+    test "ghar wapas is NOT an RTO signal (money-back requests are not return-to-origin)" do
+      # "ghar wapas" means someone is home; it must not trigger never_ordered
+      assert {:ok, :unclear} = Intent.classify_message("ghar wapas aa gaya hoon", "hinglish", nil)
+      assert {:ok, :unclear} = Intent.classify_message("main ghar wapas hoon, deliver kar do", "hinglish", nil)
+    end
+
+    test "insults and harassment complaints close politely, never opt out" do
+      assert {:ok, :close_polite} = Intent.classify_message("your team keeps harassing me daily", "en", nil)
+      assert {:ok, :close_polite} = Intent.classify_message("stop troubling me, this is nonsense", "en", nil)
+      assert {:ok, :close_polite} = Intent.classify_message("आप लोग परेशान कर रहे हैं", "hi", nil)
+      assert {:ok, :close_polite} = Intent.classify_message("tum log tang kar rahe ho, bakwas band karo", "hinglish", nil)
+      assert {:ok, :close_polite} = Intent.classify_message("நீங்கள் தொந்தரவு செய்கிறீர்கள்", "ta", nil)
+    end
+
+    test "pareshan/परेशान alone does not close chat when message also asks for delivery" do
+      # Frustration about delivery — should not be close_polite
+      assert {:ok, :unclear} = Intent.classify_message("bahut pareshan hoon, please deliver kar do", "hinglish", nil)
+      assert {:ok, :unclear} = Intent.classify_message("मैं बहुत परेशान हूँ, कृपया डिलीवरी करें", "hi", nil)
+
+      # Pure harassment without delivery ask — still close_polite
+      assert {:ok, :close_polite} = Intent.classify_message("aap log bahut pareshan kar rahe ho", "hinglish", nil)
+      assert {:ok, :close_polite} = Intent.classify_message("परेशान कर रहे हो, बकवास बंद", "hi", nil)
+    end
+
+    test "missing-house-number messages are address updates, not slot or unclear" do
+      assert {:ok, :propose_address} = Intent.classify_message("your label missed my house number", "en", nil)
+      assert {:ok, :propose_address} = Intent.classify_message("flat number was missing on the slip", "en", nil)
+      assert {:ok, :propose_address} = Intent.classify_message("घर का नंबर गलत था", "hi", nil)
+      assert {:ok, :propose_address} = Intent.classify_message("ghar number galat tha", "hinglish", nil)
+      assert {:ok, :propose_address} = Intent.classify_message("Ghar ka number missing hai", "hinglish", nil)
+      assert {:ok, :propose_address} = Intent.classify_message("வீட்டு எண் தவறு", "ta", nil)
+    end
+
+    test "Hindi and Tamil online-payment requests are prepaid proposals" do
+      assert {:ok, :propose_prepaid} = Intent.classify_message("मैं ऑनलाइन भुगतान कर दूँगा", "hi", nil)
+      assert {:ok, :propose_prepaid} = Intent.classify_message("पेमेंट लिंक भेज दीजिए", "hi", nil)
+      assert {:ok, :propose_prepaid} = Intent.classify_message("ஆன்லைன் பணம் செலுத்துவேன்", "ta", nil)
+      assert {:ok, :propose_prepaid} = Intent.classify_message("பேமெண்ட் லிங்க் அனுப்புங்கள்", "ta", nil)
+      assert {:ok, :propose_prepaid} = Intent.classify_message("ஆன்லைனில் செலுத்தலாமா", "ta", nil)
+    end
+
+    test "off-topic questions with today/aaj never become slot proposals" do
+      assert {:ok, :unclear} = Intent.classify_message("what time does your office open today?", "en", nil)
+      assert {:ok, :unclear} = Intent.classify_message("aaj kaun sa din hai?", "hinglish", nil)
+      assert {:ok, :unclear} = Intent.classify_message("only the morning matters to me", "en", nil)
+      assert {:ok, :propose_slot} = Intent.classify_message("tomorrow morning please", "en", nil)
+      assert {:ok, :propose_slot} = Intent.classify_message("kal dopahar theek hai", "hinglish", nil)
+    end
+
+    test "date-alone without time window is still a slot proposal (not off-topic)" do
+      # A day name or date reference without a window word is a valid proposal
+      assert {:ok, :propose_slot} = Intent.classify_message("रविवार को दोबारा भेज दो", "hi", nil)
+      assert {:ok, :propose_slot} = Intent.classify_message("Sunday please", "en", nil)
+      assert {:ok, :propose_slot} = Intent.classify_message("kal deliver karo", "hinglish", nil)
+      assert {:ok, :propose_slot} = Intent.classify_message("இன்று மீண்டும் அனுப்புங்கள்", "ta", nil)
+    end
+
+    test "Hinglish 'stop sending' variants opt out" do
+      assert {:ok, :stop} = Intent.classify_message("please stop sending msgs", "hinglish", nil)
+      assert {:ok, :stop} = Intent.classify_message("stop sending these messages", "en", nil)
+      assert {:ok, :stop} = Intent.classify_message("bhai stop karo sending", "hinglish", nil)
+      assert {:ok, :stop} = Intent.classify_message("stop bhejna band karo", "hinglish", nil)
+    end
+  end
 end

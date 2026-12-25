@@ -42,7 +42,10 @@ defmodule Mix.Tasks.Ndr.Eval do
 
     deps = %{tms: EvalTms, tms_opts: []}
 
-    results = Enum.map(rows, &evaluate_row(&1, deps))
+    results =
+      rows
+      |> Enum.map(&evaluate_row(&1, deps))
+      |> Enum.map(&attach_field_diffs(&1))
 
     Enum.each(results, &print_result/1)
     print_counts(results, rows)
@@ -144,8 +147,51 @@ defmodule Mix.Tasks.Ndr.Eval do
     }
   end
 
+  # Compares gold field names against the engine's collected details. Only the
+  # differing field NAMES are printed — never values, never message text.
+  defp attach_field_diffs(result) do
+    details = Conversations.latest_details(result.id)
+
+    diffs =
+      ["day_offset", "slot", "pincode", "landmark", "line1"]
+      |> Enum.filter(fn field ->
+        gold_value = result.gold[field]
+        not is_nil(gold_value) and not equivalent?(gold_value, actual_value(details, field))
+      end)
+
+    Map.put(result, :field_diffs, diffs)
+  end
+
+  defp actual_value(details, "slot"), do: details["slot"] || details["write_slot"]
+  defp actual_value(details, "pincode"), do: details["pincode"] || details["write_pincode"]
+  defp actual_value(details, "landmark"), do: details["landmark"] || details["write_landmark"]
+
+  defp actual_value(details, "line1"), do: details["line1"] || details["write_line1"]
+  defp actual_value(details, "day_offset"), do: details["day_offset"]
+
+  defp equivalent?(gold, actual) when is_integer(gold) and is_integer(actual), do: gold == actual
+
+  defp equivalent?(gold, actual) when is_binary(gold) or is_binary(actual),
+    do: to_string(gold |> normalize()) == to_string(actual |> normalize())
+
+  defp equivalent?(nil, nil), do: true
+  defp equivalent?(gold, actual), do: gold == actual
+
+  defp normalize(value) when is_atom(value), do: Atom.to_string(value)
+  defp normalize(nil), do: ""
+  defp normalize(value) when is_binary(value), do: String.trim(value)
+  defp normalize(value), do: value
+
   defp print_result(result) do
-    IO.puts("#{result.id} expected=#{expected_label(result)} actual=#{actual_label(result)}")
+    fields =
+      case result.field_diffs do
+        [] -> "ok"
+        diffs -> Enum.join(diffs, ",")
+      end
+
+    IO.puts(
+      "#{result.id} expected=#{expected_label(result)} actual=#{actual_label(result)} fields=#{fields}"
+    )
   end
 
   defp expected_label(%{gold: gold}) do
