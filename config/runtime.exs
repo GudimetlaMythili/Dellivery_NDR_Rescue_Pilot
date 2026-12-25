@@ -23,6 +23,18 @@ end
 config :ndr_rescue, NdrRescueWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# TMS client. Runs in every environment except test (tests stub HTTP via Req.Test
+# and set their own values in config/test.exs).
+if config_env() != :test do
+  config :ndr_rescue,
+    tms_base_url: System.get_env("TMS_BASE_URL") || "https://d2fx6o52qv8n2b.cloudfront.net",
+    # Secret. Read from the environment only; never logged or returned.
+    tms_api_key: System.get_env("TMS_API_KEY"),
+    tms_max_attempts: String.to_integer(System.get_env("TMS_MAX_ATTEMPTS", "4")),
+    tms_backoff_base_ms: String.to_integer(System.get_env("TMS_BACKOFF_BASE_MS", "250")),
+    tms_rate: {30, 60_000}
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :ndr_rescue, NdrRescueWeb.Endpoint,
