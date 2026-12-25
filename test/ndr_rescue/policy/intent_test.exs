@@ -124,4 +124,48 @@ defmodule NdrRescue.Policy.IntentTest do
       end
     end
   end
+
+  describe "STOP opt-out (ported from d304d3b)" do
+    test "classifies exact stop variants as :stop" do
+      for text <- ["stop", "Stop", "STOP.", "  STOP  "] do
+        assert {:ok, :stop} = Intent.classify_message(text, "en", nil),
+               "expected #{inspect(text)} to classify as :stop"
+      end
+    end
+
+    test "classifies explicit opt-out phrases as :stop" do
+      examples = [
+        {"stop messaging me", "en"},
+        {"please stop messaging", "en"},
+        {"unsubscribe", "en"},
+        {"message mat bhejo", "hinglish"},
+        {"bhai stop kar do, aur koi message mat bhejna", "hinglish"}
+      ]
+
+      for {text, lang} <- examples do
+        assert {:ok, :stop} = Intent.classify_message(text, lang, nil),
+               "expected #{inspect(text)} to classify as :stop"
+      end
+    end
+
+    test "prefers :stop when stop appears without clear time-waste/abuse phrasing" do
+      assert {:ok, :stop} = Intent.classify_message("STOP sending this", "en", nil)
+      assert {:ok, :stop} = Intent.classify_message("Please STOP", "en", nil)
+    end
+  end
+
+  describe "close_polite boundary (ported from d304d3b)" do
+    test "keeps time-waste phrasing as :close_polite" do
+      assert {:ok, :close_polite} =
+               Intent.classify_message("stop wasting my time", "en", nil)
+
+      assert {:ok, :close_polite} =
+               Intent.classify_message("Stop wasting my time", "en", nil)
+    end
+
+    test "keeps time-waste phrasing as :close_polite even with stop present" do
+      assert {:ok, :close_polite} =
+               Intent.classify_message("please stop wasting my time", "en", nil)
+    end
+  end
 end
