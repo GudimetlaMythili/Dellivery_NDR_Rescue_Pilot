@@ -1,8 +1,16 @@
 defmodule NdrRescue.Policy.Intent do
   @moduledoc """
-  Deterministic intent classification for customer messages.
+  Deterministic rule-based intent classification across English, Hindi, Hinglish,
+  and Tamil.
 
-  Rules decide actions; this module performs no writes and calls no LLM.
+  Precedence:
+  1. Explicit STOP / opt-out (never triggered by `"stop wasting my time"` or
+     landmarks like `"bus stop"`).
+  2. Close politely (time-wasting / abuse without explicit opt-out).
+  3. Never ordered (RTO signal; cancellation without denial returns `:unclear`).
+  4. State-aware `:confirm` / `:reject` when `state == :awaiting_confirmation`.
+  5. Clear proposals (`:propose_prepaid`, `:propose_address`, `:propose_slot`).
+  6. Anything ambiguous returns `:unclear` — never a guess.
   """
 
   @type intent ::
@@ -16,79 +24,153 @@ defmodule NdrRescue.Policy.Intent do
           | :never_ordered
           | :unclear
 
-  @spec classify_message(String.t() | nil, String.t() | atom() | nil, term()) ::
+  # --- 1. Explicit STOP / opt-out ---
+  # Does NOT match "stop wasting my time", "stop the delivery", or "bus stop".
+  @stop_standalone_regex ~r/\A\s*stop[\s.!?,—–-]*\z/iu
+  @stop_en_regex ~r/\b(?:unsubscribe|opt[\s-]*out|do\s+not\s+(?:message|msg|text|contact)|don'?t\s+(?:message|msg|text|contact)|no\s+more\s+(?:messages?|msgs?|texts?)|stop\s+(?:messaging|msg(?:ing)?|texting|contacting|calling|sending))\b/iu
+  # All-caps STOP at the start (e.g. "STOP <ABUSE>") or explicit command forms trigger opt-out,
+  # whereas lowercase "stop the delivery" or "stop asking" do not.
+  @stop_allcaps_prefix_regex ~r/\A\s*STOP(?:\b|$)/u
+  @stop_command_regex ~r/\A\s*(?:plz|pls|please)\s+stop[\s.!?,]*\z|\A\s*stop\s+(?:plz|pls|please)[\s.!?,]*\z|\A\s*stop[,!]|(?:^|[\s,—–-])stop\s+(?:kar|karo|kardo|kar\s+do)\b|\bbhai\s+stop\b|[—–-]\s*stop[\s.!?,]*\z/iu
+  @stop_hinglish_regex ~r/\b(?:(?:aur\s+koi\s+)?(?:message|msg)\s+mat\s+(?:bhej|bhejna|bhejo|kar|karo)|(?:message|msg)\s+band\s+(?:kar|karo|kardo|kar\s+do))\b/iu
+  @stop_hi_explicit_regex ~r/(?:आगे\s+कोई\s+(?:मैसेज|संदेश)\s+(?:न|मत)\s+(?:भेजें|भेजो|भेजना)|कोई\s+(?:मैसेज|संदेश)\s+(?:न|मत)\s+(?:भेजें|भेजो|भेजना)|(?:मैसेज|संदेश)\s+(?:न|मत)\s+(?:भेजें|भेजो|भेजना))/u
+  @stop_hi_bare_regex ~r/रोक\s+(?:दें|दो)/u
+  @stop_ta_explicit_regex ~r/(?:(?:எந்த\s+)?செய்தி(?:யும்)?\s+அனுப்ப\s+வேண்டாம்|மெசேஜ்\s+அனுப்ப\s+வேண்டாம்|இனி\s+(?:எந்த\s+)?மெசேஜ்(?:ம்)?\s+வேண்டாம்|தொடர்பு\s+கொள்ள\s+வேண்டாம்)/u
+  @stop_ta_bare_regex ~r/(?:\A\s*நிறுத்துங்கள்[\s.!?,]*\z|\A\s*நிறுத்துங்கள்\s+என்று\s+சொன்னேன்[\s.!?,]*\z)/u
+
+  # Phrases like "stop wasting my time" or "இந்தப் பேச்சை நிறுத்துங்கள்" negate an implicit bare stop word.
+  @stop_time_waste_en ~r/\b(?:stop\s+wasting|wast(?:e|ing)\s+(?:my\s+)?time|time\s+waste)\b/iu
+  @stop_talk_ta ~r/பேச்சை\s+நிறுத்துங்கள்/u
+
+  # --- 2. Close politely (abuse / wasting time, NOT opt-out) ---
+  @close_polite_en ~r/\b(?:stop\s+wasting(?:\s+my)?\s+time|wasting\s+my\s+time|waste\s+(?:my\s+)?time|waste\s+of\s+time|shut\s+up|idiot|stupid|bullshit|scam(?:mer)?|abuse_placeholder)\b/iu
+  @close_polite_hinglish ~r/\b(?:time\s+waste(?:\s+mat\s+karo)?|bakwas(?:\s+band\s+karo)?)\b/iu
+  @close_polite_hi ~r/(?:समय\s+बर्बाद|बकवास\s+बंद)/u
+  @close_polite_ta ~r/(?:நேரத்தை\s+வீணாக்க|பேச்சை\s+நிறுத்துங்கள்)/u
+
+  # --- 3. Never ordered (RTO) ---
+  @never_ordered_en ~r/\b(?:never\s+ordered|didn'?t\s+order|did\s+not\s+order|haven'?t\s+ordered|have\s+not\s+ordered|not\s+my\s+order)\b/iu
+  @never_ordered_hinglish ~r/\b(?:kabhi\s+order\s+(?:nahi|nahin|nhi)|order\s+(?:nahi|nahin|nhi)\s+kiya|mera\s+order\s+(?:nahi|nahin|nhi))\b/iu
+  @never_ordered_hi ~r/(?:ऑर्डर\s+नहीं\s+किया|मेरा\s+ऑर्डर\s+नहीं)/u
+  @never_ordered_ta ~r/(?:ஆர்டர்\s+செய்யவில்லை|ஆர்டர்\s+பண்ணவில்லை|என்\s+ஆர்டர்\s+இல்லை)/u
+
+  # --- 4. Confirmation / rejection (only when awaiting_confirmation) ---
+  @confirm_exact_regex ~r/\A\s*(?:yes|yeah|yep|yup|ok|okay|sure|confirm(?:ed)?|correct|that'?s\s+correct|sounds\s+good|go\s+ahead|please\s+proceed|haan(?:\s+ji)?|han|ha|theek\s+hai|thik\s+hai|sahi\s+hai|pakka|हाँ|हां|जी\s+हाँ|ठीक\s+है|सही\s+है|कन्फर्म|ஆம்|ஆமா|சரி|உறுதி)(?:[\s,]+(?:that'?s\s+correct|please\s+proceed|confirm(?:ed)?|this\s+slot|yahi\s+slot|यही\s+स्लॉट\s+ठीक\s+है|இந்த\s+நேரம்\s+சரி|theek\s+hai|thik\s+hai|sahi\s+hai|ok|okay))?[\s.!]*\z/iu
+  @reject_exact_regex ~r/\A\s*(?:no|nope|nah|wrong|not\s+correct|don'?t\s+confirm|nahi|nahin|galat\s+hai|नहीं|गलत\s+है|இல்லை|தவறு)[\s.!]*\z/iu
+
+  # --- 5. Proposals ---
+  @prepaid_regex ~r/\b(?:prepaid|pay\s+online|online\s+pay(?:ment)?|payment\s+link|send\s+(?:a\s+)?link|upi)\b|(?:प्रीपेड|ऑनलाइन\s+पेमेंट|पेमेंट\s+लिंक|ப்ரீபெய்ட்|பேமெண்ட்\s+லிங்க்|ஆன்லைன்\s+பணம்)/iu
+  @address_regex ~r/\b(?:wrong\s+address|new\s+address|change\s+(?:my\s+|the\s+)?address|update\s+(?:my\s+|the\s+)?address|address\s+(?:is\s+|was\s+)?wrong|different\s+address|address\s+galat|galat\s+address|naya\s+address|address\s+change|address\s+update|pincode\s+(?:\S+\s+)?badal)\b|(?:गलत\s+पता|नया\s+पता|पता\s+बदल|पता\s+गलत|முகவரி\s+தவற|புதிய\s+முகவரி|முகவரி\s+மாற்ற)/iu
+  @slot_regex ~r/\b(?:morning|afternoon|evening|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|sat|sun|aaj|kal|subah|dopahar|dopeher|shaam|ravivar)\b|(?:सुबह|दोपहर|शाम|आज|कल|रविवार|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|காலை|மதியம்|மாலை|இன்று|நாளை|ஞாயி)/iu
+
+  # Questions asking about refunds/discounts/free delivery/guarantees must return :unclear (never guess a proposal).
+  @promise_inquiry_regex ~r/\b(?:refund|discount|free\s+delivery|free\s+shipping|guarantee|money\s+back|coupon|cashback|cancel\s+(?:my\s+)?order|pakka\s+delivery)\b|(?:रिफंड|डिस्काउंट|छूट|मुफ्त\s+डिलीवरी|पैसे\s+वापस|पक्का\s+डिलीवरी|பணம்\s+திருப்பி|இலவச\s+டெலிவரி|தள்ளுபடி|உறுதியாக)/iu
+
+  @doc """
+  Classifies a customer message into a deterministic intent atom.
+
+  Returns `{:ok, :unclear}` whenever input is missing, ambiguous, or does not
+  clearly match a known rule.
+  """
+  @spec classify_message(String.t() | nil, atom() | String.t() | nil, atom() | nil) ::
           {:ok, intent()}
-  def classify_message(text, _lang \\ nil, _state \\ nil)
+  def classify_message(text, _lang \\ nil, state \\ nil)
 
-  def classify_message(text, _lang, _state) when is_binary(text) do
-    normalized =
-      text
-      |> String.downcase()
-      |> String.replace(~r/[[:punct:]]+/u, " ")
-      |> String.replace(~r/\s+/u, " ")
-      |> String.trim()
+  def classify_message(text, _lang, state) when is_binary(text) do
+    normalized = text |> String.trim() |> collapse_whitespace()
 
-    cond do
-      normalized == "" ->
-        {:ok, :unclear}
+    intent =
+      cond do
+        normalized == "" ->
+          :unclear
 
-      time_waste_or_abuse?(normalized) ->
-        {:ok, :close_polite}
+        stop_intent?(normalized) ->
+          :stop
 
-      opt_out?(normalized) ->
-        {:ok, :stop}
+        close_polite_intent?(normalized) ->
+          :close_polite
 
-      true ->
-        {:ok, :unclear}
-    end
+        never_ordered_intent?(normalized) ->
+          :never_ordered
+
+        state == :awaiting_confirmation and Regex.match?(@confirm_exact_regex, normalized) ->
+          :confirm
+
+        state == :awaiting_confirmation and Regex.match?(@reject_exact_regex, normalized) ->
+          :reject
+
+        Regex.match?(@promise_inquiry_regex, normalized) ->
+          :unclear
+
+        Regex.match?(@prepaid_regex, normalized) ->
+          :propose_prepaid
+
+        Regex.match?(@address_regex, normalized) ->
+          :propose_address
+
+        slot_proposal?(normalized) ->
+          :propose_slot
+
+        true ->
+          :unclear
+      end
+
+    {:ok, intent}
   end
 
   def classify_message(_text, _lang, _state), do: {:ok, :unclear}
 
-  defp opt_out?(normalized) do
-    explicit_opt_out_phrase?(normalized) or stop_opt_out?(normalized)
+  defp collapse_whitespace(text), do: String.replace(text, ~r/\s+/u, " ")
+
+  defp stop_intent?(text) do
+    explicit_opt_out? =
+      Regex.match?(@stop_en_regex, text) or
+        Regex.match?(@stop_hinglish_regex, text) or
+        Regex.match?(@stop_hi_explicit_regex, text) or
+        Regex.match?(@stop_ta_explicit_regex, text)
+
+    bare_en_stop? =
+      (Regex.match?(@stop_standalone_regex, text) or
+         Regex.match?(@stop_allcaps_prefix_regex, text) or
+         Regex.match?(@stop_command_regex, text)) and
+        not Regex.match?(@stop_time_waste_en, text)
+
+    bare_hi_stop? =
+      Regex.match?(@stop_hi_bare_regex, text) and
+        not Regex.match?(@close_polite_hi, text)
+
+    bare_ta_stop? =
+      Regex.match?(@stop_ta_bare_regex, text) and
+        not Regex.match?(@stop_talk_ta, text) and
+        not Regex.match?(@close_polite_ta, text)
+
+    explicit_opt_out? or bare_en_stop? or bare_hi_stop? or bare_ta_stop?
   end
 
-  defp explicit_opt_out_phrase?(normalized) do
-    Enum.any?(
-      [
-        "unsubscribe",
-        "message mat bhejo",
-        "msg mat bhejo",
-        "aur koi message mat bhejna",
-        "koi message mat bhejna",
-        "no more messages",
-        "do not message",
-        "don't message",
-        "dont message"
-      ],
-      &contains_phrase?(normalized, &1)
-    )
+  defp close_polite_intent?(text) do
+    Regex.match?(@close_polite_en, text) or
+      Regex.match?(@close_polite_hinglish, text) or
+      Regex.match?(@close_polite_hi, text) or
+      Regex.match?(@close_polite_ta, text)
   end
 
-  # "stop" is treated as opt-out unless the message is clearly time-waste/abuse.
-  # The time-waste/abuse case is handled before this function is called.
-  defp stop_opt_out?(normalized) do
-    contains_word?(normalized, "stop")
+  defp never_ordered_intent?(text) do
+    Regex.match?(@never_ordered_en, text) or
+      Regex.match?(@never_ordered_hinglish, text) or
+      Regex.match?(@never_ordered_hi, text) or
+      Regex.match?(@never_ordered_ta, text)
   end
 
-  defp time_waste_or_abuse?(normalized) do
-    Enum.any?(
-      [
-        "wasting my time",
-        "waste my time",
-        "time waste",
-        "timewaste"
-      ],
-      &contains_phrase?(normalized, &1)
-    )
-  end
-
-  defp contains_phrase?(normalized, phrase) do
-    String.contains?(normalized, phrase)
-  end
-
-  defp contains_word?(normalized, word) do
-    Regex.match?(~r/(?:^|\s)#{Regex.escape(word)}(?:\s|$)/u, normalized)
+  # Guard against landmark strings like "near bus stop" or non-slot questions.
+  defp slot_proposal?(text) do
+    if String.ends_with?(text, "?") and
+         not Regex.match?(
+           ~r/\b(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/iu,
+           text
+         ) do
+      false
+    else
+      Regex.match?(@slot_regex, text)
+    end
   end
 end
