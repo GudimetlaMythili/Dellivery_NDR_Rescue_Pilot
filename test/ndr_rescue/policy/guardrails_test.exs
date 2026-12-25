@@ -59,19 +59,35 @@ defmodule NdrRescue.Policy.GuardrailsTest do
       end
     end
 
+    test "blocks refund/discount/% off/cashback/free-delivery wording with no negation exception" do
+      for text <- [
+            "We cannot offer a refund or discount.",
+            "Sorry, no free delivery is available.",
+            "No refund is possible.",
+            "No cashback on this order.",
+            "I can give you 10% off.",
+            "We can offer 20 percent off next time.",
+            "No discount, but we can reschedule.",
+            "हम रिफंड नहीं दे सकते।",
+            "பணம் திருப்பித் தர முடியாது."
+          ] do
+        assert {:error, :forbidden_promise} = Guardrails.guard_reply(text),
+               "expected forbidden_promise for: #{text}"
+      end
+    end
+
     test "blocks unconfirmed booking claims by default, allows when confirmed?: true" do
       text = "Your slot is confirmed for Friday afternoon."
       assert {:error, :forbidden_promise} = Guardrails.guard_reply(text)
       assert :ok = Guardrails.guard_reply(text, confirmed?: true)
     end
 
-    test "allows safe neutral replies and explicit refusals" do
+    test "allows safe neutral replies without forbidden wording" do
       for text <- [
             "Please pick a slot between Friday and Saturday (morning, afternoon, or evening).",
-            "We cannot offer a refund or discount.",
-            "Sorry, no free delivery is available.",
-            "हम रिफंड नहीं दे सकते।",
-            "பணம் திருப்பித் தர முடியாது."
+            "I can help reschedule the delivery or update the address.",
+            "I can share a payment link for prepaid delivery if you confirm.",
+            "Please confirm if you want the morning slot tomorrow."
           ] do
         assert :ok = Guardrails.guard_reply(text),
                "expected :ok for: #{text}"

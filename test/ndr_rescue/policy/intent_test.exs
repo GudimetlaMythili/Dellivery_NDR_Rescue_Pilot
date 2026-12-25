@@ -137,6 +137,9 @@ defmodule NdrRescue.Policy.IntentTest do
       examples = [
         {"stop messaging me", "en"},
         {"please stop messaging", "en"},
+        {"stop these messages", "en"},
+        {"stop sending me messages", "en"},
+        {"please stop bothering me", "en"},
         {"unsubscribe", "en"},
         {"message mat bhejo", "hinglish"},
         {"bhai stop kar do, aur koi message mat bhejna", "hinglish"}
