@@ -32,6 +32,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-ndr_rescue}
       PORT: ${PORT:-4000}
+      TMS_BASE_URL: ${TMS_BASE_URL:-https://d2fx6o52qv8n2b.cloudfront.net}
+      TMS_API_KEY: ${TMS_API_KEY:-}
     ports:
       - "${PORT:-4000}:4000"
     command: >

@@ -40,3 +40,15 @@ config :phoenix_live_view,
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# TMS client under test: no network (Req.Test plug), non-secret fixture key,
+# fast bounded backoff so retries are deterministic. HTTP stubs live in
+# test/ndr_rescue/tms/. Tests may still override anything per call.
+config :ndr_rescue,
+  tms_adapter: NdrRescue.Tms.Http,
+  tms_base_url: "http://tms.test",
+  tms_api_key: "test-key",
+  tms_req_opts: [plug: {Req.Test, :tms_http}],
+  tms_max_attempts: 4,
+  tms_backoff_base_ms: 1,
+  tms_rate: {30, 60_000}

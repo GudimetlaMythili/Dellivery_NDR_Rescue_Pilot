@@ -9,6 +9,9 @@ defmodule NdrRescue.Application do
   def start(_type, _args) do
     children = [
       NdrRescueWeb.Telemetry,
+      # Shared TMS rate limiter (30 req/min incl. retries) for every adapter.
+      {NdrRescue.Tms.RateLimiter,
+       [name: NdrRescue.Tms.RateLimiter, rate: Application.get_env(:ndr_rescue, :tms_rate, {30, 60_000})]},
       NdrRescue.Repo,
       {DNSCluster, query: Application.get_env(:ndr_rescue, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: NdrRescue.PubSub},
