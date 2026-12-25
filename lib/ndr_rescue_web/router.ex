@@ -18,6 +18,9 @@ defmodule NdrRescueWeb.Router do
     pipe_through :browser
 
     get "/", PageController, :home
+
+    live "/desk", DeskLive, :index
+    live "/simulator", SimulatorLive, :index
   end
 
   # Other scopes may use custom stacks.
