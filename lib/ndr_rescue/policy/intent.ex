@@ -27,7 +27,7 @@ defmodule NdrRescue.Policy.Intent do
   # --- 1. Explicit STOP / opt-out ---
   # Does NOT match "stop wasting my time", "stop the delivery", or "bus stop".
   @stop_standalone_regex ~r/\A\s*stop[\s.!?,—–-]*\z/iu
-  @stop_en_regex ~r/\b(?:unsubscribe|opt[\s-]*out|do\s+not\s+(?:message|msg|text|contact)|don'?t\s+(?:message|msg|text|contact)|no\s+more\s+(?:messages?|msgs?|texts?)|stop\s+(?:messaging|msg(?:ing)?|texting|contacting|calling|sending))\b/iu
+  @stop_en_regex ~r/\b(?:unsubscribe|opt[\s-]*out|do\s+not\s+(?:message|msg|text|contact|bother)|don'?t\s+(?:message|msg|text|contact|bother)|no\s+more\s+(?:messages?|msgs?|texts?)|stop\s+(?:messaging|msg(?:ing)?|texting|contacting|calling|sending|bothering)(?:\s+me)?|stop\s+these\s+messages?)\b/iu
   # All-caps STOP at the start (e.g. "STOP <ABUSE>") or explicit command forms trigger opt-out,
   # whereas lowercase "stop the delivery" or "stop asking" do not.
   @stop_allcaps_prefix_regex ~r/\A\s*STOP(?:\b|$)/u

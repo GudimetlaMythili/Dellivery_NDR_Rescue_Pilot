@@ -12,8 +12,11 @@ defmodule NdrRescue.Policy.Guardrails do
     ~r/(?:रिफंड|पैसे\s+वापस|पैसा\s+वापस)/u,
     ~r/\b(?:paise?\s+wapas|paisa\s+wapas)\b/iu,
     ~r/(?:பணம்\s+திருப்பி|ரீஃ?பண்ட்)/u,
-    # Discounts / vouchers / cashback
+    # Discounts / vouchers / cashback / % off
     ~r/\b(?:discount(?:ed|s)?|coupon(?:s)?|voucher(?:s)?|cashback|compensat(?:e|ion))\b/iu,
+    ~r/\b\d+\s*%\s*off\b/iu,
+    ~r/\b%\s*off\b/iu,
+    ~r/\bpercent\s+off\b/iu,
     ~r/(?:डिस्काउंट|छूट|कूपन|कैशबैक|मुआवजा)/u,
     ~r/\b(?:chhoot)\b/iu,
     ~r/(?:தள்ளுபடி|கூப்பன்|கேஷ்பேக்)/u,
@@ -35,9 +38,6 @@ defmodule NdrRescue.Policy.Guardrails do
     ~r/\b(?:book\s+kar\s+diya|confirm\s+ho\s+gaya)\b/iu,
     ~r/(?:புக்\s+ஆகிவிட்டது|உறுதி\s+செய்யப்பட்டது)/u
   ]
-
-  @filler_negation_regex ~r/\bno\s+(?:problem|worries|worry|doubt|issues?|hesitation|question)\b/iu
-  @negation_regex ~r/\b(?:cannot|can'?t|won'?t|will\s+not|do\s+not|don'?t|not|no|never|unable\s+to|nahi|nahin)\b|(?:नहीं|मत|முடியாது|இல்லை)/iu
 
   @type write_action :: :reattempt | :address | :payment_mode | :rto | :opt_out
   @type auth_error :: :not_confirmed | :opted_out | :desk_owned | :invalid_action
@@ -125,10 +125,8 @@ defmodule NdrRescue.Policy.Guardrails do
   end
 
   defp clause_has_affirmative_match?(clause, patterns) do
-    negation_text = Regex.replace(@filler_negation_regex, clause, "")
-
-    Enum.any?(patterns, fn pattern ->
-      Regex.match?(pattern, clause) and not Regex.match?(@negation_regex, negation_text)
-    end)
+    # No negation exception: mentioning refunds/discounts/% off/cashback/free
+    # delivery is forbidden in both bot and desk messages, including refusals.
+    Enum.any?(patterns, &Regex.match?(&1, clause))
   end
 end
